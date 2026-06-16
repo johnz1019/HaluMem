@@ -3,6 +3,7 @@ import re
 import time
 import json
 import copy
+import argparse
 import traceback
 from datetime import datetime, timezone
 from dotenv import load_dotenv
@@ -328,12 +329,16 @@ def main(
 
 
 if __name__ == "__main__":
-    data_path = "../data/HaluMem-long.jsonl"
-    version = "long"
-    top_k = 20
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-path", default="../data/HaluMem-long.jsonl")
+    parser.add_argument("--version", default="long")
+    parser.add_argument("--top-k", type=int, default=20)
+    parser.add_argument("--max-workers", type=int, default=2)
+    args = parser.parse_args()
 
     main(
-        data_path=data_path,
-        version=version,
-        top_k=top_k
+        data_path=args.data_path,
+        version=args.version,
+        top_k=args.top_k,
+        max_workers=args.max_workers,
     )

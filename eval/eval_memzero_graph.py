@@ -1,56 +1,69 @@
+import argparse
+import copy
+import json
 import os
 import re
 import time
-import json
-import copy
-import traceback
-from datetime import datetime, timezone
-from dotenv import load_dotenv
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+from typing import Iterable
 
+from mem0 import Memory
 from tqdm import tqdm
-from mem0 import MemoryClient
-from tenacity import (
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_fixed
-)
 
+from local_mem0_components import HashLangchainEmbeddings
 from llms import llm_request
 from prompts import PROMPT_MEMZERO
 
+import mem0.memory.graph_memory as mem0_graph_memory
+from langchain_neo4j import Neo4jGraph as LangchainNeo4jGraph
 
-load_dotenv()
 
-# Update custom instructions
-custom_instructions = """
-Generate personal memories that follow these guidelines:
+class CompatNeo4jGraph(LangchainNeo4jGraph):
+    def __init__(
+        self,
+        url=None,
+        username=None,
+        password=None,
+        database=None,
+        refresh_schema=True,
+        **kwargs,
+    ):
+        super().__init__(
+            url=url,
+            username=username,
+            password=password,
+            database=database,
+            refresh_schema=refresh_schema,
+            **kwargs,
+        )
 
-1. Each memory should be self-contained with complete context, including:
-   - The person's name, do not use "user" while creating memories
-   - Personal details (career aspirations, hobbies, life circumstances)
-   - Emotional states and reactions
-   - Ongoing journeys or future plans
-   - Specific dates when events occurred
 
-2. Include meaningful personal narratives focusing on:
-   - Identity and self-acceptance journeys
-   - Family planning and parenting
-   - Creative outlets and hobbies
-   - Mental health and self-care activities
-   - Career aspirations and education goals
-   - Important life events and milestones
+mem0_graph_memory.Neo4jGraph = CompatNeo4jGraph
 
-3. Make each memory rich with specific details rather than general statements
-   - Include timeframes (exact dates when possible)
-   - Name specific activities (e.g., "charity race for mental health" rather than just "exercise")
-   - Include emotional context and personal growth elements
 
-4. Extract memories only from user messages, not incorporating assistant responses
+def cypher_safe_relationship(value: object) -> str:
+    relationship = re.sub(r"[^0-9A-Za-z_]+", "_", str(value or "").strip().lower())
+    relationship = re.sub(r"_+", "_", relationship).strip("_")
+    if not relationship:
+        relationship = "related_to"
+    if relationship[0].isdigit():
+        relationship = f"rel_{relationship}"
+    return relationship[:128]
 
-5. Format each memory as a paragraph with a clear narrative structure that captures the person's experience, challenges, and aspirations
-"""
+
+_original_establish_relations = mem0_graph_memory.MemoryGraph._establish_nodes_relations_from_data
+
+
+def _establish_cypher_safe_relations(self, data, filters, entity_type_map):
+    relations = _original_establish_relations(self, data, filters, entity_type_map)
+    for relation in relations:
+        if isinstance(relation, dict):
+            relation["relationship"] = cypher_safe_relationship(relation.get("relationship"))
+    return relations
+
+
+mem0_graph_memory.MemoryGraph._establish_nodes_relations_from_data = _establish_cypher_safe_relations
+
 
 TEMPLATE_MEM0_GRAPH = """Memories for user {user_id}:
 
@@ -61,295 +74,405 @@ TEMPLATE_MEM0_GRAPH = """Memories for user {user_id}:
     {graph_memories}
 """
 
+CUSTOM_FACT_EXTRACTION_PROMPT = """
+You extract durable personal memories from dialogue for a long-term memory system.
 
-RETRY_TIMES = 10
-WAIT_TIME = 60
+Rules:
+- Extract facts only from user messages.
+- Keep personal details, preferences, goals, plans, relationships, health/work/life events, and explicit updates.
+- Preserve names, dates, places, quantities, and emotional context when present.
+- Do not invent facts.
+- Return JSON only with this shape: {"facts": ["fact 1", "fact 2"]}.
+"""
 
-client = MemoryClient(
-    api_key=os.getenv("MEM0_API_KEY"),
-)
-client.project.update(custom_instructions=custom_instructions)
+CUSTOM_UPDATE_MEMORY_PROMPT = """
+You update a user's long-term memories.
 
+Given old memories and newly extracted facts, decide whether each new fact should ADD a new memory, UPDATE an old one, DELETE an obsolete one, or do nothing.
 
-@retry(
-    retry=retry_if_exception_type(Exception),
-    wait=wait_fixed(WAIT_TIME),
-    stop=stop_after_attempt(RETRY_TIMES),
-    reraise=True
-)
-def add_memory(client, user_id, message, timestamp, retries=3, retry_delay=1.0):
-    start = time.time()
-
-    result = client.add(
-        message,
-        user_id=user_id,
-        version="v2",
-        output_format="v1.1",
-        timestamp=timestamp,
-        enable_graph=True
-    )
-    duration_ms = (time.time() - start) * 1000
-
-    return result, duration_ms
+Return JSON only:
+{
+  "memory": [
+    {"event": "ADD", "text": "new memory"},
+    {"event": "UPDATE", "id": "old memory id", "old_memory": "old memory", "text": "updated memory"},
+    {"event": "DELETE", "id": "old memory id", "text": "memory to delete"},
+    {"event": "NONE", "text": "fact already covered"}
+  ]
+}
+"""
 
 
-@retry(
-    retry=retry_if_exception_type(Exception),
-    wait=wait_fixed(WAIT_TIME),
-    stop=stop_after_attempt(RETRY_TIMES),
-    reraise=True
-)
-def search_memory(
-    client, 
-    query, 
-    user_id, 
-    top_k=20
-):
-
-    start = time.time()
-
-    results = client.search(
-        query=query,
-        top_k=top_k,
-        user_id=user_id,
-        output_format="v1.1",
-        version="v2",
-        enable_graph=True,
-        filters={"AND": [{"user_id": f"{user_id}"}]},
-    )
-
-    memories = [
-        {
-            "memory": memory["memory"],
-            "timestamp": memory["created_at"],
-            "score": round(memory["score"], 2),
-        }
-        for memory in results["results"]
-    ]
-
-    memories = [
-        f"{item['timestamp']}: {item['memory']}" for item in memories
-    ]
-
-    graph_memories = [
-        {
-            "source": relation["source"],
-            "relationship": relation["relationship"],
-            "target": relation["target"],
-        }
-        for relation in results["relations"]
-    ]
-
-    context = TEMPLATE_MEM0_GRAPH.format(
-        user_id=user_id,
-        memories=json.dumps(memories, indent=4),
-        graph_memories=json.dumps(graph_memories, indent=4)
-    )
-
-    duration_ms = (time.time() - start) * 1000
-
-    return context, memories, duration_ms
-
-
-def extract_user_name(persona_info: str):
-    match = re.search(r'Name:\s*(.*?); Gender:', persona_info)
-
+def parse_json_object(content: str) -> dict:
+    match = re.search(r"```json\s*(\{.*?\})\s*```", content, re.DOTALL)
+    if not match:
+        match = re.search(r"```\s*(\{.*?\})\s*```", content, re.DOTALL)
     if match:
-        username = match.group(1).strip()
-        return username
-    else:
-        raise ValueError("No name found.")
-    
+        return json.loads(match.group(1).strip())
 
-def process_user(user_data, top_k, save_path):
-
-    user_name = extract_user_name(user_data["persona_info"])
-    sessions = user_data["sessions"]
-
-    tmp_dir = os.path.join(save_path, "tmp")
-    os.makedirs(tmp_dir, exist_ok=True)
-
-    tmp_file = os.path.join(tmp_dir, f"{user_data['uuid']}.json")
-
-    client.delete_all(user_id=user_name)
-
-    new_user_data = {
-        "uuid": user_data["uuid"],
-        "user_name": user_name,
-        "sessions": []
-    }
-
-    try:
-
-        for session in tqdm(sessions, total=len(sessions), desc=f"Processing user {user_name}"):
-            new_session = {
-                "memory_points": session["memory_points"],
-                "dialogue": session["dialogue"]
-            }
-
-            # add messages
-            dialogue = session["dialogue"]
-            formatted_dialogue = [
-                {
-                    "role": turn["role"],
-                    "content": turn["content"],
-                }
-                for turn in dialogue
-            ]
-
-            date_format = "%b %d, %Y, %H:%M:%S"
-            dt = datetime.strptime(session["start_time"], date_format).replace(tzinfo=timezone.utc)
-            iso_date = dt.isoformat()
-            timestamp = int(dt.timestamp())
-
-            result, duration_ms = add_memory(
-                client=client, 
-                user_id=user_name, 
-                message=formatted_dialogue, 
-                timestamp=timestamp
-            )
-
-            if session.get('is_generated_qa_session', False):
-                new_session["add_dialogue_duration_ms"] = duration_ms
-                new_session["is_generated_qa_session"] = True
-                del new_session["dialogue"]
-                del new_session["memory_points"]
-                new_user_data["sessions"].append(new_session)
-                continue
-
-            extracted_memories = [
-                item["memory"] for item in result["results"]
-            ]
-            new_session["extracted_memories"] = extracted_memories
-            new_session["add_dialogue_duration_ms"] = duration_ms
-
-            # search updated memories
-            for memory in new_session["memory_points"]:
-                if memory["is_update"] == "False" or not memory["original_memories"]:
-                    continue
-
-                _, memories_from_system, duration_ms = search_memory(
-                    client=client, 
-                    query=memory["memory_content"],
-                    user_id=user_name, 
-                    top_k=10
-                )
-
-                memory["memories_from_system"] = memories_from_system
-
-            # search and query
-            if "questions" not in session:
-                new_user_data["sessions"].append(new_session)
-                continue
-
-            new_session["questions"] = []
-
-            for qa in session["questions"]:
-
-                context, _, duration_ms = search_memory(
-                    client=client, 
-                    query=qa["question"], 
-                    user_id=user_name, 
-                    top_k=top_k
-                )
-
-                new_qa = copy.deepcopy(qa)
-                new_qa["context"] = context
-                new_qa["search_duration_ms"] = duration_ms
-
-                prompt = PROMPT_MEMZERO.format(
-                    context=context,
-                    question=qa["question"]
-                )
-
-                start_time = time.time()
-                response = llm_request(prompt)
-                new_qa["system_response"] = response
-                new_qa["response_duration_ms"] = (time.time() - start_time) * 1000
-
-                new_session["questions"].append(new_qa)
-            
-            new_user_data["sessions"].append(new_session)
-        
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(new_user_data, f, ensure_ascii=False)
-
-        print(f"✅ Saved user {user_name} to {tmp_file}")
-        return {"uuid": user_data["uuid"], "status": "ok", "path": tmp_file}
-
-    except Exception as e:
-        error_path = os.path.join(tmp_dir, f"{user_data['uuid']}_error.log")
-        with open(error_path, "w", encoding="utf-8") as f:
-            f.write(traceback.format_exc())
-        print(f"❌ Error in user {user_name}: {e}")
-        return {"uuid": user_data["uuid"], "status": "error", "path": error_path}
+    start = content.find("{")
+    end = content.rfind("}")
+    if start >= 0 and end > start:
+        return json.loads(content[start:end + 1])
+    raise ValueError(f"No JSON object found in model output: {content[:500]}")
 
 
-def iter_jsonl(file_path):
-    with open(file_path, 'r', encoding='utf-8') as f:
+def iter_jsonl(file_path: Path) -> Iterable[dict]:
+    with file_path.open("r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if line:
                 yield json.loads(line)
 
 
+def extract_user_name(persona_info: str) -> str:
+    match = re.search(r"Name:\s*(.*?); Gender:", persona_info)
+    if not match:
+        raise ValueError("No name found.")
+    return match.group(1).strip()
+
+
+def local_openai_config() -> dict:
+    return {
+        "model": os.environ["OPENAI_MODEL"],
+        "api_key": os.environ.get("OPENAI_API_KEY", "local-omlx"),
+        "openai_base_url": os.environ["OPENAI_BASE_URL"],
+        "temperature": float(os.getenv("MEM0_GRAPH_LLM_TEMPERATURE", "0")),
+        "max_tokens": int(os.getenv("MEM0_GRAPH_LLM_MAX_TOKENS", "2048")),
+    }
+
+
+def make_local_mem0_graph(version: str) -> Memory:
+    base_path = Path(os.getenv("MEM0_GRAPH_LOCAL_DIR", "runs/mem0-graph-local")) / version
+    base_path.mkdir(parents=True, exist_ok=True)
+    embedding_dims = int(os.getenv("MEM0_GRAPH_EMBEDDING_DIMS", "384"))
+    collection_name = f"halumem_graph_{version}".replace("-", "_")
+    qdrant_config = {
+        "collection_name": collection_name,
+        "embedding_model_dims": embedding_dims,
+    }
+    qdrant_url = os.getenv("MEM0_GRAPH_QDRANT_URL", "http://localhost:6333")
+    if qdrant_url:
+        qdrant_config["url"] = qdrant_url
+        qdrant_api_key = os.getenv("MEM0_GRAPH_QDRANT_API_KEY")
+        if qdrant_api_key:
+            qdrant_config["api_key"] = qdrant_api_key
+    else:
+        qdrant_config["path"] = str(base_path / "qdrant")
+        qdrant_config["on_disk"] = True
+
+    return Memory.from_config(
+        {
+            "version": "v1.1",
+            "history_db_path": str(base_path / "history.db"),
+            "llm": {
+                "provider": "openai",
+                "config": local_openai_config(),
+            },
+            "embedder": {
+                "provider": "langchain",
+                "config": {
+                    "model": HashLangchainEmbeddings(embedding_dims=embedding_dims),
+                    "embedding_dims": embedding_dims,
+                },
+            },
+            "vector_store": {
+                "provider": "qdrant",
+                "config": qdrant_config,
+            },
+            "graph_store": {
+                "provider": "neo4j",
+                "config": {
+                    "url": os.getenv("MEM0_GRAPH_NEO4J_URL", "bolt://localhost:7687"),
+                    "username": os.getenv("MEM0_GRAPH_NEO4J_USERNAME", "neo4j"),
+                    "password": os.getenv("MEM0_GRAPH_NEO4J_PASSWORD", "12345678"),
+                    "database": os.getenv("MEM0_GRAPH_NEO4J_DATABASE", "neo4j"),
+                    "base_label": True,
+                },
+                "llm": {
+                    "provider": "openai",
+                    "config": local_openai_config(),
+                },
+                "custom_prompt": os.getenv(
+                    "MEM0_GRAPH_CUSTOM_PROMPT",
+                    "Extract compact personal entities and relationships only from user-provided facts.",
+                ),
+            },
+            "custom_fact_extraction_prompt": CUSTOM_FACT_EXTRACTION_PROMPT,
+            "custom_update_memory_prompt": CUSTOM_UPDATE_MEMORY_PROMPT,
+        }
+    )
+
+
+def extract_facts_with_gemma(message: list[dict], max_facts: int) -> list[str]:
+    if max_facts <= 0:
+        return []
+
+    dialogue = "\n".join(
+        f"{turn.get('role', '')}: {' '.join(str(turn.get('content', '')).split())}"
+        for turn in message
+        if turn.get("role") != "system" and str(turn.get("content", "")).strip()
+    )
+    prompt = f"""{CUSTOM_FACT_EXTRACTION_PROMPT}
+
+Extract at most {max_facts} facts.
+
+Conversation:
+{dialogue}
+"""
+    try:
+        data = parse_json_object(llm_request(prompt))
+        facts = data.get("facts", [])
+    except Exception as exc:
+        print(f"[memzero-graph] fact extraction failed: {exc}")
+        return []
+
+    normalized = []
+    seen = set()
+    for fact in facts:
+        item = " ".join(str(fact).split()).strip(" -")
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        normalized.append(item)
+        if len(normalized) >= max_facts:
+            break
+    return normalized
+
+
+def add_memory(client: Memory, user_id: str, message: list[dict], max_facts: int) -> tuple[dict, float]:
+    start = time.time()
+    facts = extract_facts_with_gemma(message, max_facts)
+    if facts:
+        result = client.add(
+            [{"role": "user", "content": fact} for fact in facts],
+            user_id=user_id,
+            infer=False,
+        )
+    else:
+        result = {"results": [], "relations": None}
+    return result, (time.time() - start) * 1000
+
+
+def normalize_relations(relations) -> list[dict]:
+    if not relations:
+        return []
+
+    if isinstance(relations, dict):
+        added = relations.get("added_entities") or []
+        deleted = relations.get("deleted_entities") or []
+        relations = added + deleted
+
+    normalized = []
+    for relation in relations:
+        if not isinstance(relation, dict):
+            continue
+        source = relation.get("source") or relation.get("source_name")
+        relationship = relation.get("relationship")
+        target = relation.get("target") or relation.get("destination") or relation.get("dest_name")
+        if source and relationship and target:
+            normalized.append(
+                {
+                    "source": source,
+                    "relationship": relationship,
+                    "target": target,
+                }
+            )
+    return normalized
+
+
+def search_memory(client: Memory, query: str, user_id: str, top_k: int = 20) -> tuple[str, list[str], float]:
+    start = time.time()
+    results = client.search(query=query, limit=top_k, user_id=user_id)
+
+    memories = []
+    for memory in results.get("results", []):
+        timestamp = memory.get("updated_at") or memory.get("created_at") or ""
+        memories.append(f"{timestamp}: {memory.get('memory', '')}")
+
+    graph_memories = normalize_relations(results.get("relations"))
+
+    context = TEMPLATE_MEM0_GRAPH.format(
+        user_id=user_id,
+        memories=json.dumps(memories, indent=4, ensure_ascii=False),
+        graph_memories=json.dumps(graph_memories, indent=4, ensure_ascii=False),
+    )
+    return context, memories, (time.time() - start) * 1000
+
+
+def process_user(
+    client: Memory,
+    user_data: dict,
+    *,
+    top_k: int,
+    max_sessions: int,
+    max_questions_per_session: int,
+    max_extracted_memories_per_session: int,
+) -> dict:
+    user_name = extract_user_name(user_data["persona_info"])
+    sessions = user_data["sessions"]
+    if max_sessions > 0:
+        sessions = sessions[:max_sessions]
+
+    try:
+        client.delete_all(user_id=user_name)
+    except Exception:
+        pass
+
+    new_user_data = {
+        "uuid": user_data["uuid"],
+        "user_name": user_name,
+        "sessions": [],
+    }
+
+    for session in tqdm(sessions, total=len(sessions), desc=f"Processing user {user_name}"):
+        new_session = {
+            "memory_points": copy.deepcopy(session["memory_points"]),
+            "dialogue": session["dialogue"],
+        }
+
+        formatted_dialogue = [
+            {
+                "role": turn["role"],
+                "content": turn["content"],
+            }
+            for turn in session["dialogue"]
+        ]
+
+        result, duration_ms = add_memory(
+            client,
+            user_name,
+            formatted_dialogue,
+            max_facts=max_extracted_memories_per_session,
+        )
+        new_session["add_dialogue_duration_ms"] = duration_ms
+
+        if session.get("is_generated_qa_session", False):
+            new_session["is_generated_qa_session"] = True
+            del new_session["dialogue"]
+            del new_session["memory_points"]
+            new_user_data["sessions"].append(new_session)
+            continue
+
+        new_session["extracted_memories"] = [
+            item["memory"]
+            for item in result.get("results", [])
+            if item.get("memory")
+        ]
+        new_session["graph_relations"] = normalize_relations(result.get("relations"))
+
+        for memory in new_session["memory_points"]:
+            if memory["is_update"] == "False" or not memory["original_memories"]:
+                continue
+            _, memories_from_system, duration_ms = search_memory(
+                client,
+                memory["memory_content"],
+                user_name,
+                top_k=10,
+            )
+            memory["memories_from_system"] = memories_from_system
+            memory["search_duration_ms"] = duration_ms
+
+        if "questions" not in session:
+            new_user_data["sessions"].append(new_session)
+            continue
+
+        questions = session["questions"]
+        if max_questions_per_session > 0:
+            questions = questions[:max_questions_per_session]
+
+        new_session["questions"] = []
+        for qa in questions:
+            context, _, duration_ms = search_memory(client, qa["question"], user_name, top_k=top_k)
+
+            prompt = PROMPT_MEMZERO.format(
+                context=context,
+                question=qa["question"],
+            )
+
+            start_response = time.time()
+            response = llm_request(prompt)
+
+            new_qa = copy.deepcopy(qa)
+            new_qa["context"] = context
+            new_qa["search_duration_ms"] = duration_ms
+            new_qa["system_response"] = response
+            new_qa["response_duration_ms"] = (time.time() - start_response) * 1000
+            new_session["questions"].append(new_qa)
+
+        new_user_data["sessions"].append(new_session)
+
+    return new_user_data
+
+
 def main(
-    data_path: str,
-    version: str = "default",
-    top_k: int = 20,
-    max_workers: int = 2
-):
+    *,
+    data_path: Path,
+    version: str,
+    top_k: int,
+    user_num: int,
+    max_sessions: int,
+    max_questions_per_session: int,
+    max_extracted_memories_per_session: int,
+) -> Path:
     frame = "memzero-graph"
-    save_path = f"results/{frame}-{version}/"
-    os.makedirs(save_path, exist_ok=True)
+    save_path = Path("results") / f"{frame}-{version}"
+    save_path.mkdir(parents=True, exist_ok=True)
+    output_file = save_path / f"{frame}_eval_results.jsonl"
+    tmp_dir = save_path / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    output_file = os.path.join(save_path, f"{frame}_eval_results.jsonl")
-    tmp_dir = os.path.join(save_path, "tmp")
-    os.makedirs(tmp_dir, exist_ok=True)
+    if output_file.exists():
+        output_file.unlink()
 
-    start_time = time.time()
+    client = make_local_mem0_graph(version)
+    try:
+        client.reset()
+    except Exception:
+        pass
 
-    with ProcessPoolExecutor(max_workers=max_workers) as executor:
-        futures = {}
-        for idx, user_data in enumerate(iter_jsonl(data_path), 1):
-            uuid = user_data["uuid"]
-            future = executor.submit(process_user, user_data, top_k, save_path)
-            futures[future] = uuid
+    processed = 0
+    for user_data in iter_jsonl(data_path):
+        processed += 1
+        result = process_user(
+            client,
+            user_data,
+            top_k=top_k,
+            max_sessions=max_sessions,
+            max_questions_per_session=max_questions_per_session,
+            max_extracted_memories_per_session=max_extracted_memories_per_session,
+        )
 
-        total_users = idx
+        tmp_file = tmp_dir / f"{user_data['uuid']}.json"
+        tmp_file.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+        with output_file.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(result, ensure_ascii=False) + "\n")
+        print(f"[{processed}/{user_num}] Saved {tmp_file}")
 
-        for i, future in enumerate(as_completed(futures), 1):
-            uuid = futures[future]
-            try:
-                result = future.result()
-                print(f"[{i}/{total_users}] ✅ Finished {uuid} ({result['status']})")
-            except Exception as e:
-                print(f"[{i}/{total_users}] ❌ Error processing {uuid}: {e}")
-                traceback.print_exc()
+        if processed >= user_num:
+            break
 
-    with open(output_file, "a", encoding="utf-8") as f_out:
-        for file in os.listdir(tmp_dir):
-            if file.endswith(".json"):
-                file_path = os.path.join(tmp_dir, file)
-                try:
-                    with open(file_path, "r", encoding="utf-8") as f_in:
-                        data = json.load(f_in)
-                        f_out.write(json.dumps(data, ensure_ascii=False) + "\n")
-                except Exception as e:
-                    print(f"⚠️ Skipped {file}: {e}")
-
-    elapsed = time.time() - start_time
-    print(f"✅ All done in {elapsed:.2f}s")
-    print(f"✅ Final results saved to: {output_file}")
+    print(f"Final results saved to: {output_file}")
+    return output_file
 
 
 if __name__ == "__main__":
-    data_path = "../data/HaluMem-long.jsonl"
-    version = "long"
-    top_k = 20
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-path", type=Path, required=True)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--top-k", type=int, default=20)
+    parser.add_argument("--user-num", type=int, default=1)
+    parser.add_argument("--max-sessions", type=int, default=0)
+    parser.add_argument("--max-questions-per-session", type=int, default=0)
+    parser.add_argument("--max-extracted-memories-per-session", type=int, default=6)
+    args = parser.parse_args()
 
     main(
-        data_path=data_path,
-        version=version,
-        top_k=top_k
+        data_path=args.data_path,
+        version=args.version,
+        top_k=args.top_k,
+        user_num=args.user_num,
+        max_sessions=args.max_sessions,
+        max_questions_per_session=args.max_questions_per_session,
+        max_extracted_memories_per_session=args.max_extracted_memories_per_session,
     )
+    os._exit(0)

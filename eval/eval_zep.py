@@ -4,6 +4,7 @@ import time
 import uuid
 import json
 import copy
+import argparse
 import traceback
 from typing import Literal
 from datetime import datetime, timezone
@@ -538,14 +539,18 @@ def main(
 
 
 if __name__ == "__main__":
-    data_path = "../data/HaluMem-medium.jsonl"
-    version = "default"
-    top_k = 20
-    run_task = "add"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-path", default="../data/HaluMem-medium.jsonl")
+    parser.add_argument("--version", default="default")
+    parser.add_argument("--top-k", type=int, default=20)
+    parser.add_argument("--max-workers", type=int, default=2)
+    parser.add_argument("--run-task", choices=["add", "search"], default="add")
+    args = parser.parse_args()
 
     main(
-        data_path=data_path,
-        version=version,
-        top_k=top_k,
-        run_task=run_task
+        data_path=args.data_path,
+        version=args.version,
+        top_k=args.top_k,
+        max_workers=args.max_workers,
+        run_task=args.run_task,
     )

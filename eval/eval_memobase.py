@@ -3,9 +3,10 @@ import re
 import time
 import json
 import copy
+import argparse
 import traceback
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
@@ -150,7 +151,7 @@ def add_peer_memory(client, user_id, messages):
 def add_memory(client, user_id, dialogues, batch_size=20):
 
     start = time.time() 
-    start_add_time = (datetime.now() - timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+    start_add_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
     batch_size = 20
     for i in range(0, len(dialogues), batch_size):
@@ -167,7 +168,7 @@ def add_memory(client, user_id, dialogues, batch_size=20):
         bid = u.insert(blob)
         u.flush(sync=True)
 
-    end_add_time = (datetime.now() - timedelta(hours=8)).strftime("%Y-%m-%d %H:%M:%S")
+    end_add_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     memories = query_content_by_time(start_add_time, user_id)
     
     duration_ms = (time.time() - start) * 1000
@@ -217,13 +218,22 @@ def search_memory(client, query, user_id, max_token_size=1000):
         return "", [], duration_ms
     
 
-def process_user(user_data, max_token_size, save_path, version):
+def process_user(
+    user_data,
+    max_token_size,
+    save_path,
+    version,
+    max_sessions=0,
+    max_questions_per_session=0,
+):
 
     user_name = extract_user_name(user_data["persona_info"]) + f"_{version}"
     user_id = client.add_user({
         "name":user_name
     })
     sessions = user_data["sessions"]
+    if max_sessions > 0:
+        sessions = sessions[:max_sessions]
     
     tmp_dir = os.path.join(save_path, "tmp")
     os.makedirs(tmp_dir, exist_ok=True)
@@ -289,7 +299,11 @@ def process_user(user_data, max_token_size, save_path, version):
 
             new_session["questions"] = []
 
-            for qa in session["questions"]:
+            questions = session["questions"]
+            if max_questions_per_session > 0:
+                questions = questions[:max_questions_per_session]
+
+            for qa in questions:
                 
                 context, _, duration_ms = search_memory(
                     client=client, 
@@ -342,7 +356,9 @@ def main(
     data_path: str,
     version: str = "default",
     max_token_size: int = 500,
-    max_workers: int = 5
+    max_workers: int = 5,
+    max_sessions: int = 0,
+    max_questions_per_session: int = 0,
 ):
     frame = "memobase"
     save_path = f"results/{frame}-{version}/"
@@ -358,7 +374,15 @@ def main(
         futures = {}
         for idx, user_data in enumerate(iter_jsonl(data_path), 1):
             uuid = user_data["uuid"]
-            future = executor.submit(process_user, user_data, max_token_size, save_path, version)
+            future = executor.submit(
+                process_user,
+                user_data,
+                max_token_size,
+                save_path,
+                version,
+                max_sessions,
+                max_questions_per_session,
+            )
             futures[future] = uuid
 
         total_users = idx
@@ -389,12 +413,20 @@ def main(
 
 
 if __name__ == "__main__":
-    data_path = "../data/HaluMem-medium.jsonl"
-    version = "default"
-    max_token_size = 500
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-path", default="../data/HaluMem-medium.jsonl")
+    parser.add_argument("--version", default="default")
+    parser.add_argument("--max-token-size", type=int, default=500)
+    parser.add_argument("--max-workers", type=int, default=5)
+    parser.add_argument("--max-sessions", type=int, default=0)
+    parser.add_argument("--max-questions-per-session", type=int, default=0)
+    args = parser.parse_args()
 
     main(
-        data_path=data_path,
-        version=version,
-        max_token_size=max_token_size
+        data_path=args.data_path,
+        version=args.version,
+        max_token_size=args.max_token_size,
+        max_workers=args.max_workers,
+        max_sessions=args.max_sessions,
+        max_questions_per_session=args.max_questions_per_session,
     )

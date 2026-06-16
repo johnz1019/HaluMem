@@ -30,6 +30,12 @@ def compute_f1(precision: float, recall: float) -> float:
     return 2 * (precision * recall) / (precision + recall)
 
 
+def safe_div(numerator: float, denominator: float) -> float:
+    if denominator == 0:
+        return 0.0
+    return numerator / denominator
+
+
 def process_user(idx: int, user_data: dict, max_workers: int = 10):
     uuid = user_data["uuid"]
     user_name = user_data["user_name"]
@@ -236,16 +242,16 @@ def aggregate_eval_results(eval_results):
                 interference_memory_scores += 1
             interference_memory_valid_num += 1
 
-    eval_results["overall_score"]["memory_integrity"]["recall(all)"] = memory_integrity_scores / memory_integrity_num
-    eval_results["overall_score"]["memory_integrity"]["recall(valid)"] = memory_integrity_scores / memory_integrity_valid_num
-    eval_results["overall_score"]["memory_integrity"]["weighted_recall(all)"] = memory_integrity_weighted_scores / memory_integrity_weighted_num
-    eval_results["overall_score"]["memory_integrity"]["weighted_recall(valid)"] = memory_integrity_weighted_scores / memory_integrity_weighted_valid_num
+    eval_results["overall_score"]["memory_integrity"]["recall(all)"] = safe_div(memory_integrity_scores, memory_integrity_num)
+    eval_results["overall_score"]["memory_integrity"]["recall(valid)"] = safe_div(memory_integrity_scores, memory_integrity_valid_num)
+    eval_results["overall_score"]["memory_integrity"]["weighted_recall(all)"] = safe_div(memory_integrity_weighted_scores, memory_integrity_weighted_num)
+    eval_results["overall_score"]["memory_integrity"]["weighted_recall(valid)"] = safe_div(memory_integrity_weighted_scores, memory_integrity_weighted_valid_num)
     eval_results["overall_score"]["memory_integrity"]["memory_valid_importance_sum"] = memory_integrity_weighted_valid_num
     eval_results["overall_score"]["memory_integrity"]["memory_importance_sum"] = memory_integrity_weighted_num
     eval_results["overall_score"]["memory_integrity"]["memory_valid_num"] = memory_integrity_valid_num
     eval_results["overall_score"]["memory_integrity"]["memory_num"] = memory_integrity_num
-    eval_results["overall_score"]["memory_accuracy"]["interference_accuracy(all)"] = interference_memory_scores / interference_memory_num
-    eval_results["overall_score"]["memory_accuracy"]["interference_accuracy(valid)"] = interference_memory_scores / interference_memory_valid_num
+    eval_results["overall_score"]["memory_accuracy"]["interference_accuracy(all)"] = safe_div(interference_memory_scores, interference_memory_num)
+    eval_results["overall_score"]["memory_accuracy"]["interference_accuracy(valid)"] = safe_div(interference_memory_scores, interference_memory_valid_num)
     eval_results["overall_score"]["memory_accuracy"]["interference_memory_valid_num"] = interference_memory_valid_num
     eval_results["overall_score"]["memory_accuracy"]["interference_memory_num"] = interference_memory_num
 
@@ -276,12 +282,12 @@ def aggregate_eval_results(eval_results):
         memory_accuracy_weighted_scores += 0.5 * item["memory_accuracy_score"]
         memory_accuracy_valid_num += 1
 
-    eval_results["overall_score"]["memory_accuracy"]["target_accuracy(all)"] = target_memory_accuracy_scores / target_memory_accuracy_num
-    eval_results["overall_score"]["memory_accuracy"]["target_accuracy(valid)"] = target_memory_accuracy_scores / target_memory_accuracy_valid_num
+    eval_results["overall_score"]["memory_accuracy"]["target_accuracy(all)"] = safe_div(target_memory_accuracy_scores, target_memory_accuracy_num)
+    eval_results["overall_score"]["memory_accuracy"]["target_accuracy(valid)"] = safe_div(target_memory_accuracy_scores, target_memory_accuracy_valid_num)
     eval_results["overall_score"]["memory_accuracy"]["target_memory_valid_num"] = target_memory_accuracy_valid_num
     eval_results["overall_score"]["memory_accuracy"]["target_memory_num"] = target_memory_accuracy_num
-    eval_results["overall_score"]["memory_accuracy"]["weighted_accuracy(all)"] = memory_accuracy_weighted_scores / memory_accuracy_num
-    eval_results["overall_score"]["memory_accuracy"]["weighted_accuracy(valid)"] = memory_accuracy_weighted_scores / memory_accuracy_valid_num
+    eval_results["overall_score"]["memory_accuracy"]["weighted_accuracy(all)"] = safe_div(memory_accuracy_weighted_scores, memory_accuracy_num)
+    eval_results["overall_score"]["memory_accuracy"]["weighted_accuracy(valid)"] = safe_div(memory_accuracy_weighted_scores, memory_accuracy_valid_num)
     eval_results["overall_score"]["memory_accuracy"]["memory_valid_num"] = memory_accuracy_valid_num
     eval_results["overall_score"]["memory_accuracy"]["memory_num"] = memory_accuracy_num
 
@@ -318,14 +324,14 @@ def aggregate_eval_results(eval_results):
         
         update_memory_valid_num += 1
 
-    eval_results["overall_score"]["memory_update"]["correct_update_memory_ratio(all)"] = correct_update_memory_num / update_memory_num
-    eval_results["overall_score"]["memory_update"]["correct_update_memory_ratio(valid)"] = correct_update_memory_num / update_memory_valid_num
-    eval_results["overall_score"]["memory_update"]["hallucination_update_memory_ratio(all)"] = hallucination_update_memory_num / update_memory_num
-    eval_results["overall_score"]["memory_update"]["hallucination_update_memory_ratio(valid)"] = hallucination_update_memory_num / update_memory_valid_num
-    eval_results["overall_score"]["memory_update"]["omission_update_memory_ratio(all)"] = omission_update_memory_num / update_memory_num
-    eval_results["overall_score"]["memory_update"]["omission_update_memory_ratio(valid)"] = omission_update_memory_num / update_memory_valid_num
-    eval_results["overall_score"]["memory_update"]["other_update_memory_ratio(all)"] = other_update_memory_num / update_memory_num
-    eval_results["overall_score"]["memory_update"]["other_update_memory_ratio(valid)"] = other_update_memory_num / update_memory_valid_num
+    eval_results["overall_score"]["memory_update"]["correct_update_memory_ratio(all)"] = safe_div(correct_update_memory_num, update_memory_num)
+    eval_results["overall_score"]["memory_update"]["correct_update_memory_ratio(valid)"] = safe_div(correct_update_memory_num, update_memory_valid_num)
+    eval_results["overall_score"]["memory_update"]["hallucination_update_memory_ratio(all)"] = safe_div(hallucination_update_memory_num, update_memory_num)
+    eval_results["overall_score"]["memory_update"]["hallucination_update_memory_ratio(valid)"] = safe_div(hallucination_update_memory_num, update_memory_valid_num)
+    eval_results["overall_score"]["memory_update"]["omission_update_memory_ratio(all)"] = safe_div(omission_update_memory_num, update_memory_num)
+    eval_results["overall_score"]["memory_update"]["omission_update_memory_ratio(valid)"] = safe_div(omission_update_memory_num, update_memory_valid_num)
+    eval_results["overall_score"]["memory_update"]["other_update_memory_ratio(all)"] = safe_div(other_update_memory_num, update_memory_num)
+    eval_results["overall_score"]["memory_update"]["other_update_memory_ratio(valid)"] = safe_div(other_update_memory_num, update_memory_valid_num)
     eval_results["overall_score"]["memory_update"]["update_memory_valid_num"] = update_memory_valid_num
     eval_results["overall_score"]["memory_update"]["update_memory_num"] = update_memory_num
 
@@ -352,12 +358,12 @@ def aggregate_eval_results(eval_results):
 
         qa_valid_num += 1
 
-    eval_results["overall_score"]["question_answering"]["correct_qa_ratio(all)"] = correct_qa_num / qa_num
-    eval_results["overall_score"]["question_answering"]["correct_qa_ratio(valid)"] = correct_qa_num / qa_valid_num
-    eval_results["overall_score"]["question_answering"]["hallucination_qa_ratio(all)"] = hallucination_qa_num / qa_num
-    eval_results["overall_score"]["question_answering"]["hallucination_qa_ratio(valid)"] = hallucination_qa_num / qa_valid_num
-    eval_results["overall_score"]["question_answering"]["omission_qa_ratio(all)"] = omission_qa_num / qa_num
-    eval_results["overall_score"]["question_answering"]["omission_qa_ratio(valid)"] = omission_qa_num / qa_valid_num
+    eval_results["overall_score"]["question_answering"]["correct_qa_ratio(all)"] = safe_div(correct_qa_num, qa_num)
+    eval_results["overall_score"]["question_answering"]["correct_qa_ratio(valid)"] = safe_div(correct_qa_num, qa_valid_num)
+    eval_results["overall_score"]["question_answering"]["hallucination_qa_ratio(all)"] = safe_div(hallucination_qa_num, qa_num)
+    eval_results["overall_score"]["question_answering"]["hallucination_qa_ratio(valid)"] = safe_div(hallucination_qa_num, qa_valid_num)
+    eval_results["overall_score"]["question_answering"]["omission_qa_ratio(all)"] = safe_div(omission_qa_num, qa_num)
+    eval_results["overall_score"]["question_answering"]["omission_qa_ratio(valid)"] = safe_div(omission_qa_num, qa_valid_num)
     eval_results["overall_score"]["question_answering"]["qa_valid_num"] = qa_valid_num
     eval_results["overall_score"]["question_answering"]["qa_num"] = qa_num
 
@@ -378,8 +384,9 @@ def aggregate_eval_results(eval_results):
 
 
     for key in eval_results["overall_score"]["memory_type_accuracy"]:
-        eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'] = eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'] / eval_results["overall_score"]["memory_type_accuracy"][key]['total_num']
-        eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc'] = eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc'] / eval_results["overall_score"]["memory_type_accuracy"][key]['total_num']
+        total_num = eval_results["overall_score"]["memory_type_accuracy"][key]['total_num']
+        eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'] = safe_div(eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'], total_num)
+        eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc'] = safe_div(eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc'], total_num)
         eval_results["overall_score"]["memory_type_accuracy"][key]['memory_acc'] = eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'] + eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc']
 
     return eval_results
@@ -510,7 +517,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--frame",
         type=str,
-        choices=["memzero", "memzero-graph", "zep", "memos", "memobase", "supermemory"],
+        choices=["memzero-local", "memzero", "memzero-graph", "zep", "memos", "memobase", "supermemory", "supermemory-local", "gemma4-e4b"],
     )
     parser.add_argument(
         "--version",

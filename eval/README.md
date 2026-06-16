@@ -125,6 +125,56 @@ These artifacts enable reproducibility and further analysis (error inspection, e
 
 ---
 
+## Running Gemma4-E4B through local oMLX with GPT-5.5 Judge
+
+For local Gemma4-E4B experiments, use the orchestration runner:
+
+```bash
+uv run python eval/run_gemma4_e4b_omlx_eval.py \
+  --data-path /path/to/HaluMem-medium.jsonl \
+  --version gemma4-e4b-medium-smoke \
+  --limit-users 1
+```
+
+The runner:
+
+* starts an isolated local `omlx serve` instance for `gemma-4-E4B-it-MLX-8bit`;
+* verifies `/health`, `/v1/models`, and a tiny `/v1/chat/completions` request;
+* runs the local `gemma4-e4b` adapter with the local Gemma4-E4B endpoint;
+* stops `omlx serve` and verifies the port is released;
+* runs `evaluation.py` with `JUDGE_USE_CODEX_CONFIG=true`, so GPT-5.5 judge credentials and base URL are read from Codex config;
+* writes a markdown report under `eval/reports/`.
+
+Default local paths:
+
+```text
+oMLX binary: /Users/qiang/arika/.venv-omlx/bin/omlx
+Gemma4-E4B model: /Users/qiang/.omlx/models/gemma-4-E4B-it-MLX-8bit
+oMLX base path: /Users/qiang/.omlx-halumem-gemma4-e4b
+Port: 50634
+```
+
+The runner intentionally separates model roles:
+
+```text
+System under test: memory backend + local Gemma4-E4B via oMLX
+Judge: GPT-5.5 from Codex config, streaming Responses API
+```
+
+By default it requires at least `20 GiB` free on the oMLX base-path volume before starting. Use `--min-free-gb` to tune that guard, or `--force-low-disk` only for a deliberate low-disk smoke test.
+
+Useful scope controls:
+
+```bash
+--max-sessions 0
+--max-questions-per-session 0
+--max-extracted-memories-per-session 6
+```
+
+`0` means no limit for sessions/questions. `--max-extracted-memories-per-session` caps the number of candidate memories scored by the official Memory Accuracy judge.
+
+---
+
 ## Special Configurations for Some Memory Systems
 
 While the experimental setup strives to maintain consistent configurations across all evaluated systems, certain memory systems exhibit unique API constraints that necessitate specific adjustments or workarounds.

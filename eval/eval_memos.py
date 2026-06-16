@@ -4,6 +4,7 @@ import time
 import uuid
 import json
 import copy
+import argparse
 import requests
 import traceback
 from datetime import datetime, timezone
@@ -34,7 +35,9 @@ RETRY_TIMES = 10
 WAIT_TIME = 60
 
 memos_url = os.getenv("MEMOS_URL")
-headers = {"Content-Type": "application/json", "Authorization": os.getenv("MEMOS_KEY")}
+headers = {"Content-Type": "application/json"}
+if os.getenv("MEMOS_KEY"):
+    headers["Authorization"] = os.getenv("MEMOS_KEY")
 
 
 @retry(
@@ -53,7 +56,8 @@ def add(messages, user_id, conv_id):
             "messages": messages,
             "user_id": user_id,
             "mem_cube_id": user_id,
-            "conversation_id": conv_id,
+            "writable_cube_ids": [user_id],
+            "session_id": conv_id,
             "mode": "fine",
             "async_mode": "sync",
         }
@@ -89,12 +93,28 @@ def add_dialogue(dialogue, user_id, conv_id):
     for i in range(0, len(formatted_dialogue), batch_num):
         batch = formatted_dialogue[i:i+batch_num]
         response, batch_duration_ms = add(batch, user_id, conv_id)
-        memories.extend(
-            [item['memory'] for item in response["data"]]
-        )
+        memories.extend(extract_memories_from_add_response(response))
         duration_ms += batch_duration_ms
 
     return memories, duration_ms
+
+
+def extract_memories_from_add_response(response_json):
+    memories = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            memory = value.get("memory") or value.get("content") or value.get("text")
+            if isinstance(memory, str) and memory.strip():
+                memories.append(memory.strip())
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(response_json.get("data", []))
+    return list(dict.fromkeys(memories))
 
 
 @retry(
@@ -114,11 +134,13 @@ def search_memory(query, user_id, top_k, pref_top_k=6):
             "query": query, 
             "user_id": user_id, 
             "mem_cube_id": user_id,
-            "conversation_id": "", 
+            "readable_cube_ids": [user_id],
+            "session_id": "", 
             "top_k": top_k, 
             "mode": os.getenv("SEARCH_MODE", "fast"),
             "include_preference": True,
-            "pref_top_k": pref_top_k
+            "pref_top_k": pref_top_k,
+            "relativity": float(os.getenv("MEMOS_RELATIVITY", "0")),
         }, 
         ensure_ascii=False
     )
@@ -127,8 +149,8 @@ def search_memory(query, user_id, top_k, pref_top_k=6):
     assert json.loads(response.text)["message"] == "Search completed successfully", response.text
 
     results = json.loads(response.text)["data"]
-    memories = [i["memory"] for i in results["text_mem"][0]["memories"]]
-    pref_memories = [i["memory"] for i in results["pref_mem"][0]["memories"]]
+    memories = extract_memories_from_search_bucket(results.get("text_mem", []))
+    pref_memories = extract_memories_from_search_bucket(results.get("pref_mem", []))
 
     context = TEMPLATE_MEMOS.format(
         user_id=user_id,
@@ -138,6 +160,30 @@ def search_memory(query, user_id, top_k, pref_top_k=6):
     duration_ms = (time.time() - start) * 1000
 
     return context, memories + pref_memories, duration_ms
+
+
+def extract_memories_from_search_bucket(bucket):
+    memories = []
+
+    def add_memory(value):
+        if isinstance(value, str) and value.strip():
+            memories.append(value.strip())
+        elif isinstance(value, dict):
+            memory = value.get("memory") or value.get("content") or value.get("text")
+            if isinstance(memory, str) and memory.strip():
+                memories.append(memory.strip())
+
+    if isinstance(bucket, dict):
+        bucket = [bucket]
+
+    for group in bucket or []:
+        if isinstance(group, dict) and isinstance(group.get("memories"), list):
+            for item in group["memories"]:
+                add_memory(item)
+        else:
+            add_memory(group)
+
+    return list(dict.fromkeys(memories))
 
 
 def extract_user_name(persona_info: str):
@@ -150,10 +196,20 @@ def extract_user_name(persona_info: str):
         raise ValueError("No name found.")
     
 
-def process_user(user_data, top_k, pref_top_k, save_path, version):
+def process_user(
+    user_data,
+    top_k,
+    pref_top_k,
+    save_path,
+    version,
+    max_sessions=0,
+    max_questions_per_session=0,
+):
 
     user_name = extract_user_name(user_data["persona_info"]) + f"_{version}"
     sessions = user_data["sessions"]
+    if max_sessions > 0:
+        sessions = sessions[:max_sessions]
 
     tmp_dir = os.path.join(save_path, "tmp")
     os.makedirs(tmp_dir, exist_ok=True)
@@ -221,7 +277,11 @@ def process_user(user_data, top_k, pref_top_k, save_path, version):
 
             new_session["questions"] = []
 
-            for qa in session["questions"]:
+            questions = session["questions"]
+            if max_questions_per_session > 0:
+                questions = questions[:max_questions_per_session]
+
+            for qa in questions:
 
                 context, _, duration_ms = search_memory(
                     query=qa["question"], 
@@ -275,7 +335,9 @@ def main(
     version: str = "default",
     top_k: int = 20,
     pref_top_k: int = 6,
-    max_workers: int = 2
+    max_workers: int = 2,
+    max_sessions: int = 0,
+    max_questions_per_session: int = 0,
 ):
     frame = "memos"
     save_path = f"results/{frame}-{version}/"
@@ -291,7 +353,16 @@ def main(
         futures = {}
         for idx, user_data in enumerate(iter_jsonl(data_path), 1):
             uuid = user_data["uuid"]
-            future = executor.submit(process_user, user_data, top_k, pref_top_k, save_path, version)
+            future = executor.submit(
+                process_user,
+                user_data,
+                top_k,
+                pref_top_k,
+                save_path,
+                version,
+                max_sessions,
+                max_questions_per_session,
+            )
             futures[future] = uuid
 
         total_users = idx
@@ -322,12 +393,22 @@ def main(
 
 
 if __name__ == "__main__":
-    data_path = "../data/HaluMem-medium.jsonl"
-    version = "default"
-    top_k = 20
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-path", default="../data/HaluMem-medium.jsonl")
+    parser.add_argument("--version", default="default")
+    parser.add_argument("--top-k", type=int, default=20)
+    parser.add_argument("--pref-top-k", type=int, default=6)
+    parser.add_argument("--max-workers", type=int, default=2)
+    parser.add_argument("--max-sessions", type=int, default=0)
+    parser.add_argument("--max-questions-per-session", type=int, default=0)
+    args = parser.parse_args()
 
     main(
-        data_path=data_path,
-        version=version,
-        top_k=top_k
+        data_path=args.data_path,
+        version=args.version,
+        top_k=args.top_k,
+        pref_top_k=args.pref_top_k,
+        max_workers=args.max_workers,
+        max_sessions=args.max_sessions,
+        max_questions_per_session=args.max_questions_per_session,
     )

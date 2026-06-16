@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HaluMem · Gemma-4-E4B 本地记忆系统评测总结</title>
+<style>
+  :root{--bg:#0f172a;--card:#1e293b;--muted:#94a3b8;--line:#334155;--txt:#e2e8f0;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft Yahei",sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:32px 22px 80px}
+  h1{font-size:26px;margin:0 0 6px}
+  h2{font-size:19px;margin:38px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:15px;margin:22px 0 8px;color:#cbd5e1}
+  .sub{color:var(--muted);margin:0 0 18px}
+  .meta{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 8px}
+  .chip{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:5px 13px;font-size:12.5px;color:#cbd5e1}
+  .chip b{color:#fff}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:13px}
+  th,td{padding:9px 10px;text-align:center;border-bottom:1px solid var(--line)}
+  th{background:#172033;color:#cbd5e1;font-weight:600;font-size:12px;white-space:nowrap}
+  td.sys{text-align:left;font-weight:600;color:#fff;white-space:nowrap}
+  td.num{font-variant-numeric:tabular-nums;color:#cbd5e1}
+  tr:last-child td{border-bottom:none}
+  tbody tr:hover{background:#223049}
+  table.readme td,table.readme th{font-variant-numeric:tabular-nums;white-space:nowrap;padding:8px 9px}
+  td.g-e{background:rgba(59,130,246,.09)} td.g-u{background:rgba(139,92,246,.10)} td.g-q{background:rgba(16,185,129,.09)}
+  th.hg-e{background:#1b2c4d;color:#93c5fd} th.hg-u{background:#272249;color:#c4b5fd} th.hg-q{background:#16302a;color:#6ee7b7}
+  td.best{font-weight:800;color:#34d399}
+  td.num.best{color:#34d399}
+  .bar{position:relative;height:18px;background:#0f1a2e;border-radius:4px;overflow:hidden;min-width:92px}
+  .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;opacity:.85}
+  .bval{position:relative;z-index:2;font-size:11px;line-height:18px;color:#fff;text-shadow:0 1px 2px #000;padding-left:6px;font-variant-numeric:tabular-nums}
+  td.base{color:var(--muted);font-variant-numeric:tabular-nums}
+  td.d{font-weight:700;font-variant-numeric:tabular-nums}
+  .pos{color:#34d399} .neg{color:#f87171} .zero{color:var(--muted)}
+  .vs{color:var(--muted);font-weight:400;font-size:11px}
+  .legend{font-size:12px;color:var(--muted);margin:8px 2px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin-top:6px}
+  .find{background:var(--card);border:1px solid var(--line);border-left:3px solid #3b82f6;border-radius:8px;padding:13px 15px}
+  .find h4{margin:0 0 5px;font-size:14px;color:#fff}
+  .find p{margin:0;font-size:13px;color:#cbd5e1}
+  .find.win{border-left-color:#34d399} .find.warn{border-left-color:#fbbf24} .find.bad{border-left-color:#f87171}
+  .note{background:#172033;border:1px solid var(--line);border-radius:8px;padding:13px 16px;font-size:12.5px;color:var(--muted);margin-top:14px}
+  .note b{color:#cbd5e1}
+  footer{margin-top:40px;color:var(--muted);font-size:12px;text-align:center}
+  code{background:#0f1a2e;padding:1px 5px;border-radius:4px;font-size:12px}
+  pre.cmd{background:#0b1220;border:1px solid var(--line);border-left:3px solid #3b82f6;border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.55;color:#cbd5e1;margin:12px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>HaluMem · 本地 Gemma-4-E4B 记忆系统评测总结</h1>
+  <p class="sub">6 个记忆系统在本地 Gemma-4-E4B（oMLX）上的端到端评测对比与分析</p>
+
+  <div class="meta">
+    <span class="chip">数据集：<b>HaluMem-Medium</b></span>
+    <span class="chip">范围：<b>1 用户 / 65 sessions / 164 questions</b></span>
+    <span class="chip">记忆&答案模型：<b>gemma-4-E4B-it-MLX-8bit</b>（本地 oMLX）</span>
+    <span class="chip">Embedding：<b>本地哈希向量</b></span>
+    <span class="chip">Judge：<b>GPT-5.5</b></span>
+    <span class="chip">召回 top-k：<b>20</b></span>
+  </div>
+
+  <h2>一、总览：按 3 个阶段列出全部指标（对齐 README 口径）</h2>
+  <p class="legend">三阶段：<span style="color:#60a5fa">Memory Extraction</span> / <span style="color:#a78bfa">Memory Updating</span> / <span style="color:#34d399">Question Answering</span>。<b>↑ 越高越好，↓ 越低越好</b>；每列<span style="color:#34d399;font-weight:700">最优值已高亮</span>。数值均为百分比(%)。R=Recall，Wt R=Weighted Recall，Target P=Target Precision/Accuracy，Acc=Weighted Accuracy，FMR=假记忆抵抗，C=Correct，H=Hallucination，O=Omission。</p>
+  <table class="readme">
+    <thead>
+      <tr>
+        <th rowspan="2">系统</th>
+        <th colspan="6" class="hg-e">Memory Extraction</th>
+        <th colspan="3" class="hg-u">Memory Updating</th>
+        <th colspan="3" class="hg-q">Question Answering</th>
+        <th rowspan="2">耗时<br>(min)</th>
+      </tr>
+      <tr>
+        <th class="hg-e">R↑</th><th class="hg-e">Wt&nbsp;R↑</th><th class="hg-e">Target&nbsp;P↑</th><th class="hg-e">Acc↑</th><th class="hg-e">FMR↑</th><th class="hg-e">F1↑</th>
+        <th class="hg-u">C↑</th><th class="hg-u">H↓</th><th class="hg-u">O↓</th>
+        <th class="hg-q">C↑</th><th class="hg-q">H↓</th><th class="hg-q">O↓</th>
+      </tr>
+    </thead>
+    <tbody><tr><td class="sys">朴素基线<br><small>(Gemma 直接抽取 + 词重叠检索)</small></td><td class="g-e">37.2</td><td class="g-e">64.0</td><td class="g-e">99.4</td><td class="g-e">99.1</td><td class="g-e">34.4</td><td class="g-e">54.2</td><td class="g-u">23.2</td><td class="g-u">14.1</td><td class="g-u">62.0</td><td class="g-q best">45.7</td><td class="g-q">11.6</td><td class="g-q">42.7</td><td class="num">4.0</td></tr><tr><td class="sys">MemOS (local)</td><td class="g-e best">78.7</td><td class="g-e best">89.1</td><td class="g-e">99.6</td><td class="g-e">96.7</td><td class="g-e">19.2</td><td class="g-e best">87.9</td><td class="g-u best">43.0</td><td class="g-u">7.0</td><td class="g-u best">50.0</td><td class="g-q">42.1</td><td class="g-q">23.8</td><td class="g-q best">34.1</td><td class="num">48.3</td></tr><tr><td class="sys">Mem0 (local)</td><td class="g-e">35.9</td><td class="g-e">58.6</td><td class="g-e best">100.0</td><td class="g-e">99.7</td><td class="g-e">41.6</td><td class="g-e">52.9</td><td class="g-u">15.5</td><td class="g-u">8.5</td><td class="g-u">74.6</td><td class="g-q">33.5</td><td class="g-q">12.8</td><td class="g-q">53.7</td><td class="num best">3.0</td></tr><tr><td class="sys">Mem0-Graph (local)</td><td class="g-e">34.6</td><td class="g-e">58.0</td><td class="g-e best">100.0</td><td class="g-e best">100.0</td><td class="g-e">40.0</td><td class="g-e">51.4</td><td class="g-u">10.6</td><td class="g-u">10.6</td><td class="g-u">78.2</td><td class="g-q">34.1</td><td class="g-q best">10.4</td><td class="g-q">55.5</td><td class="num">10.8</td></tr><tr><td class="sys">Supermemory (local)</td><td class="g-e">33.7</td><td class="g-e">57.6</td><td class="g-e best">100.0</td><td class="g-e best">100.0</td><td class="g-e">42.4</td><td class="g-e">50.4</td><td class="g-u">34.5</td><td class="g-u">7.7</td><td class="g-u">56.3</td><td class="g-q">29.3</td><td class="g-q">15.9</td><td class="g-q">54.9</td><td class="num">6.1</td></tr><tr><td class="sys">Memobase (local)</td><td class="g-e">16.4</td><td class="g-e">38.2</td><td class="g-e best">100.0</td><td class="g-e">35.8</td><td class="g-e best">70.4</td><td class="g-e">28.2</td><td class="g-u">1.4</td><td class="g-u best">0.7</td><td class="g-u">97.9</td><td class="g-q">26.8</td><td class="g-q">13.4</td><td class="g-q">59.1</td><td class="num">19.5</td></tr>
+    </tbody>
+  </table>
+  <div class="note"><b>关于 Recall：</b>本表的 <code>R</code> 是<b>记忆抽取阶段</b>的 recall（对全部记忆点、跨 Event/Persona/Relationship 类别汇总的 <code>recall(all)</code>），<b>不是</b>跨阶段的"综合"指标——抽取/更新/QA 三阶段各有自己的指标，已分组列出。<br><b>读表提示：</b>Target P / Acc 衡量"抽出来的记忆有多准"，多数系统接近满分；真正拉开差距的是 <b>R（覆盖率）/ F1 / Update C / QA C</b>。</div>
+
+  <h2>二、与 README 原版基准的对比（同名系统）</h2>
+  <p class="legend">README 基准 = 原论文 HaluMem-Medium（答案&judge 用 <b>GPT-4o</b>，各系统内部为其云端默认 LLM，如 gpt-4o-mini）。Δ 为「本地 − 原版」百分点；绿色=本地更好，红色=更差。</p>
+  <table>
+    <thead>
+      <tr>
+        <th>系统</th>
+        <th>Recall<br>本地</th><th>原版</th><th>Δ</th>
+        <th>F1<br>本地</th><th>原版</th><th>Δ</th>
+        <th>Update<br>本地</th><th>原版</th><th>Δ</th>
+        <th>QA<br>本地</th><th>原版</th><th>Δ</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="sys">MemOS (local) <span class="vs">vs MemOS</span></td>
+        <td>78.71%</td><td class="base">79.60%</td><td class="d neg">-0.9</td>
+        <td>87.94%</td><td class="base">73.65%</td><td class="d pos">+14.3</td>
+        <td>42.96%</td><td class="base">61.46%</td><td class="d neg">-18.5</td>
+        <td>42.07%</td><td class="base">61.82%</td><td class="d neg">-19.7</td>
+      </tr>
+      <tr>
+        <td class="sys">Mem0 (local) <span class="vs">vs Mem0</span></td>
+        <td>35.92%</td><td class="base">31.83%</td><td class="d pos">+4.1</td>
+        <td>52.85%</td><td class="base">45.80%</td><td class="d pos">+7.1</td>
+        <td>15.49%</td><td class="base">25.50%</td><td class="d neg">-10.0</td>
+        <td>33.54%</td><td class="base">53.02%</td><td class="d neg">-19.5</td>
+      </tr>
+      <tr>
+        <td class="sys">Mem0-Graph (local) <span class="vs">vs Mem0-Graph</span></td>
+        <td>34.59%</td><td class="base">31.55%</td><td class="d pos">+3.0</td>
+        <td>51.40%</td><td class="base">45.71%</td><td class="d pos">+5.7</td>
+        <td>10.56%</td><td class="base">28.85%</td><td class="d neg">-18.3</td>
+        <td>34.15%</td><td class="base">53.51%</td><td class="d neg">-19.4</td>
+      </tr>
+      <tr>
+        <td class="sys">Supermemory (local) <span class="vs">vs Supermemory</span></td>
+        <td>33.70%</td><td class="base">41.53%</td><td class="d neg">-7.8</td>
+        <td>50.41%</td><td class="base">56.90%</td><td class="d neg">-6.5</td>
+        <td>34.51%</td><td class="base">16.37%</td><td class="d pos">+18.1</td>
+        <td>29.27%</td><td class="base">54.07%</td><td class="d neg">-24.8</td>
+      </tr>
+      <tr>
+        <td class="sys">Memobase (local) <span class="vs">vs Memobase</span></td>
+        <td>16.41%</td><td class="base">14.55%</td><td class="d pos">+1.9</td>
+        <td>28.19%</td><td class="base">25.13%</td><td class="d pos">+3.1</td>
+        <td>1.41%</td><td class="base">5.20%</td><td class="d neg">-3.8</td>
+        <td>26.83%</td><td class="base">35.33%</td><td class="d neg">-8.5</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>三、关键发现与分析</h2>
+  <div class="grid">
+    <div class="find win">
+      <h4>MemOS 是抽取&更新的绝对赢家</h4>
+      <p>本地 MemOS（F1 <b>87.9%</b>、Recall <b>78.7%</b>、Update <b>43.0%</b>）大幅领先其余系统，甚至在抽取上<b>反超自己的原版</b>（F1 73.7%→87.9%，WR 83.5%→89.1%），Recall 也几乎追平原版 79.6%。代价是耗时最长（48 min）。</p>
+    </div>
+    <div class="find warn">
+      <h4>QA 的瓶颈在 4B 答案模型，而非记忆</h4>
+      <p>即便 MemOS 把记忆抽得最好，QA 正确率也只有 <b>42.1%</b>（原版 61.8%），且 QA 幻觉高达 23.8%。说明把答案模型从 GPT-4o 换成 gemma-4-E4B 后，<b>瓶颈从「记忆质量」转移到了「小模型的推理/作答」</b>。</p>
+    </div>
+    <div class="find">
+      <h4>最朴素的基线 QA 反而最高</h4>
+      <p>这个最简实现——<b>Gemma 自己当抽取器 + 普通列表 + 词重叠(bag-of-words)检索</b>，无向量库无 embedding——拿到全场最高 QA（<b>45.7%</b>），超过 Mem0/MemOS 等成熟系统。提示：在本设置下，<b>复杂记忆框架的抽取/检索并未给 QA 带来增益</b>，反而可能引入噪声/幻觉（如 MemOS QA 幻觉 23.8%）。注：它同样只用检索到的 top-20 抽取记忆作答，<b>并非把整段会话塞进上下文</b>。</p>
+    </div>
+    <div class="find bad">
+      <h4>Memobase 全面垫底</h4>
+      <p>Recall 16.4%、F1 28.2%、Update 仅 1.4%——抽取的记忆极少。与原版排名一致（Memobase 在原榜也是最弱），本地化没有改变其相对位置。</p>
+    </div>
+    <div class="find">
+      <h4>假记忆抵抗 vs 召回的权衡</h4>
+      <p>FMR 最高的是 Memobase（70.4%）但召回最低；MemOS FMR 最低（19.2%）但召回最高。<b>存得越多→真记忆覆盖越全，但也更容易混入干扰记忆</b>，这是精确率/召回率的经典权衡，单看 FMR 会误导。</p>
+    </div>
+    <div class="find">
+      <h4>Mem0 / Mem0-Graph / Supermemory 中游同质</h4>
+      <p>三者抽取接近（Recall 33–36%、F1 50–53%），都<b>略高于各自原版的抽取</b>但 QA 低于原版。Supermemory 的 Update（34.5%）明显好于另两者；Mem0 最快（3 min），Graph 因图存储较慢（10.8 min）。</p>
+    </div>
+  </div>
+
+  <h2>四、重要说明（口径差异，仅作方向性对比）</h2>
+  <div class="note">
+    <p style="margin:0 0 8px">本批结果与 README 原版基准在多处口径不同，<b>不能当作同口径替换</b>，只能看趋势：</p>
+    1. <b>样本量</b>：本批为 <b>1 个用户</b>（65 sessions / 164 题），README 为全量 20 用户。<br>
+    2. <b>答案模型</b>：本批 <b>gemma-4-E4B</b>（4B），README 为 <b>GPT-4o</b>。<br>
+    3. <b>Judge</b>：本批 <b>GPT-5.5</b>，README 为 <b>GPT-4o</b>——judge 宽严差异会影响绝对值。<br>
+    4. <b>Embedding</b>：本批为零依赖<b>哈希向量</b>，非语义向量，可能影响召回相关系统的检索质量。<br>
+    5. 各系统内部记忆 LLM 也已换为本地 gemma-4-E4B（原版为各云端默认，如 gpt-4o-mini / Qwen3）。
+  </div>
+
+  <h2>五、模型与 oMLX 服务参数</h2>
+  <div class="grid">
+    <div class="find">
+      <h4>模型</h4>
+      <p><b>gemma-4-E4B-it-MLX-8bit</b>（<code>model_type=gemma4</code>, E4B）<br>
+      上下文：<b>128K tokens</b>（max_position_embeddings 131072；滑窗 512 局部 + 全局注意力交错）<br>
+      量化：<b>8-bit · MLX affine · group_size 64</b><br>
+      权重：2-shard safetensors（含 per-layer embedding/projection）</p>
+    </div>
+    <div class="find">
+      <h4>oMLX 服务</h4>
+      <p>引擎：<b>oMLX serve</b>（OpenAI 兼容）<br>
+      Endpoint：<code>http://127.0.0.1:50634/v1</code><br>
+      并发：<b>max-concurrent-requests = 1</b>，log-level=info</p>
+    </div>
+    <div class="find">
+      <h4>缓存 / 路径</h4>
+      <p>paged-SSD cache：<b>80&nbsp;GB</b>　hot cache：<b>8&nbsp;GB</b><br>
+      base-path：<code>~/.omlx-halumem-gemma4-e4b</code><br>
+      SSD paging 优化开启（长上下文）</p>
+    </div>
+  </div>
+  <pre class="cmd">omlx serve \
+  --model-dir   ~/.omlx-halumem-gemma4-e4b/models/gemma-4-E4B-it-MLX-8bit \
+  --host 127.0.0.1  --port 50634  --log-level info \
+  --max-concurrent-requests 1 \
+  --base-path   ~/.omlx-halumem-gemma4-e4b \
+  --paged-ssd-cache-dir       ~/.omlx-halumem-gemma4-e4b/paged-ssd \
+  --paged-ssd-cache-max-size  80GB \
+  --hot-cache-max-size        8GB</pre>
+  <div class="note">
+    每个 run 由 <code>run_gemma4_e4b_omlx_eval.py</code> 自动「起 oMLX → 跑 adapter → 关 oMLX → judge 评分」管理，<b>oMLX 按 run 重启</b>。
+    答案/抽取的<b>生成参数</b>由评测侧 <code>OPENAI_*</code> 环境变量控制（README 默认 <code>temperature=0.0</code>、<code>max_tokens=16384</code>）；记忆召回 <code>top-k=20</code>；judge 走独立的 <code>JUDGE_OPENAI_*</code> 配置（GPT-5.5）。
+  </div>
+
+  <footer>
+    HaluMem-Medium · 本地 Gemma-4-E4B (oMLX) 评测 · 生成于 lay2-studio 评测数据 ·
+    代码见 PR <code>johnz1019/HaluMem#1</code>
+  </footer>
+</div>
+</body>
+</html>

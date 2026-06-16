@@ -164,7 +164,41 @@
     </div>
   </div>
 
-  <h2>四、重要说明（口径差异，仅作方向性对比）</h2>
+  <h2>四、深入分析：为什么「最朴素的基线」QA 反而最高？</h2>
+  <p class="legend">这个结果<b>反直觉但可解释</b>——它更像是本套实验设置叠出来的产物，而非「朴素方法本身更聪明」。</p>
+  <table class="readme" style="max-width:780px">
+    <thead><tr><th>系统</th><th>记忆库大小<br>(总抽取)</th><th>抽取 Recall↑</th><th>QA Correct↑</th><th>QA 幻觉↓</th><th>QA 遗漏↓</th></tr></thead>
+    <tbody>
+      <tr><td class="sys">朴素基线</td><td class="g-e">390</td><td class="g-e">37.3</td><td class="g-q best">45.7</td><td class="g-q best">11.6</td><td class="g-q">42.7</td></tr>
+      <tr><td class="sys">MemOS</td><td class="g-e">1694</td><td class="g-e best">78.7</td><td class="g-q">42.1</td><td class="g-q">23.8</td><td class="g-q best">34.1</td></tr>
+      <tr><td class="sys">Mem0</td><td class="g-e">390</td><td class="g-e">35.9</td><td class="g-q">33.5</td><td class="g-q">12.8</td><td class="g-q">53.7</td></tr>
+    </tbody>
+  </table>
+  <div class="grid">
+    <div class="find">
+      <h4>① QA 这一关对所有系统相同，不奖励抽取覆盖率</h4>
+      <p>所有系统在 QA 阶段都是<b>同一个 gemma-4-E4B 阅读器 + 同样 top-20 召回 + 同一 prompt</b>。QA Correct 只取决于「答案在不在召回的 20 条里 + 4B 模型会不会被绕晕」，与<b>抽取了多少记忆没有直接关系</b>（抽取 Recall 是另一个轴）。</p>
+    </div>
+    <div class="find">
+      <h4>② Embedding 被统一降级为哈希向量，抹掉了语义检索优势</h4>
+      <p>各系统的向量检索被换成 blake2b 哈希向量，等于<b>废掉了语义检索</b>。而 HaluMem 多为事实回忆题（名字/日期/职业），基线用的<b>词面重叠</b>反而是更干净的事实检索器，不易召回「形近实义不符」的记忆——检索轴被拉平甚至偏向基线。</p>
+    </div>
+    <div class="find">
+      <h4>③ 记忆存得越多，对弱阅读器反而是负担</h4>
+      <p>MemOS 存了 <b>1694</b> 条（基线仅 390）、覆盖更全，但喂给 4B 的 top-20 更密更杂 → <b>QA 幻觉升到 23.8%（全场最高）</b>。基线 390 条是 Gemma 自蒸馏、去重、一句一条的精简事实，同一模型读起来更稳，<b>幻觉仅 11.6%</b>。</p>
+    </div>
+    <div class="find">
+      <h4>④ 评分口径下的「精确 vs 遗漏」权衡</h4>
+      <p>基线答得保守：遗漏更高（42.7%「不知道」）但幻觉低；MemOS 答得多（遗漏 34.1%）但更易编（23.8%）。Correct 只数答对的——<b>「少答但答得准」的基线净 Correct 反而最高</b>。且基线的抽取器就是 Gemma 本身，存/取/答三端同模型、格式自洽。</p>
+    </div>
+  </div>
+  <div class="note">
+    <b>别过度解读：</b>① <b>差距很小、样本也小</b>——45.7% vs 42.1% 仅差约 3.6pp（164 题里约 6 题、单用户），基本在噪声范围内；
+    ② 这是<b>被特定设置塑造的结论</b>：embedding 被废 + 4B 阅读器 + 单用户短场景，恰好让抽取优势无处发挥。换成真实语义 embedding 或长上下文/多用户，基线的稀疏词面记忆会撑不住，而 MemOS 的强抽取（F1 87.9）才会真正变现；
+    ③ 所有系统 QA 绝对值都偏低（~27–46%），主因是<b>答案模型仅 4B</b>——再次印证：<b>本设置下瓶颈是阅读/作答模型，而非记忆。</b>
+  </div>
+
+  <h2>五、重要说明（口径差异，仅作方向性对比）</h2>
   <div class="note">
     <p style="margin:0 0 8px">本批结果与 README 原版基准在多处口径不同，<b>不能当作同口径替换</b>，只能看趋势：</p>
     1. <b>样本量</b>：本批为 <b>1 个用户</b>（65 sessions / 164 题），README 为全量 20 用户。<br>
@@ -174,7 +208,7 @@
     5. 各系统内部记忆 LLM 也已换为本地 gemma-4-E4B（原版为各云端默认，如 gpt-4o-mini / Qwen3）。
   </div>
 
-  <h2>五、模型与 oMLX 服务参数</h2>
+  <h2>六、模型与 oMLX 服务参数</h2>
   <div class="grid">
     <div class="find">
       <h4>模型</h4>

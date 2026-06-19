@@ -86,13 +86,24 @@ def llm_request_for_json(prompt):
 
     content = response_obj.choices[0].message.content or ""
 
+    # Preferred: a fenced ```json ... ``` block.
     match = re.search(r"```json\s*(\{.*?\})\s*```", content, re.DOTALL)
-    if not match:
-        raise ValueError(f"No JSON block found in model output: {content}")
+    if match:
+        return json.loads(match.group(1).strip())
 
-    json_str = match.group(1).strip()
+    # Fallback: some models (e.g. gpt-5.5 via the proxy) emit bare JSON
+    # with no code fence. Try the whole content, then the first {...} span.
+    stripped = content.strip()
+    try:
+        return json.loads(stripped)
+    except json.JSONDecodeError:
+        pass
 
-    return json.loads(json_str)
+    span = re.search(r"\{.*\}", stripped, re.DOTALL)
+    if span:
+        return json.loads(span.group(0))
+
+    raise ValueError(f"No JSON block found in model output: {content}")
 
 
 if __name__ == '__main__':

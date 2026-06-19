@@ -283,6 +283,66 @@ Do **not** add any extra explanation or comments outside the JSON block.
 """
 
 
+# Lenient diagnostic variant (NOT the official rubric). Identical to the strict
+# judge EXCEPT it does not penalize extra, non-contradictory detail: an answer
+# whose core facts match the Reference Answer is Correct even if it volunteers
+# additional related information, as long as nothing contradicts the Key Memory
+# Points / Reference Answer. Used only to quantify how much "Hallucination"
+# under the strict judge is pure over-answering vs genuine contradiction.
+EVALUATION_PROMPT_FOR_QUESTION_LENIENT = """You are an **evaluation expert for AI memory system question answering**.
+Based **only** on the provided **“Question”**, **“Reference Answer”**, and **“Key Memory Points”**, evaluate whether the **“Memory System Response”** gets the **core answer** right. Classify it as one of **“Correct”**, **“Hallucination”**, or **“Omission.”** Do **not** use any external knowledge. Output **strictly** in the specified JSON format.
+
+# Evaluation Criteria (LENIENT — reward correct core facts, do not punish verbosity)
+
+## 1. Correct
+* The response conveys the **core/required facts** of the “Reference Answer” (semantically equivalent on the essential points). Synonyms, paraphrasing, summarization are fine.
+* **Additional related details beyond the Key Memory Points are ALLOWED and must NOT be penalized**, as long as they do **not contradict** the “Reference Answer” or “Key Memory Points.” Extra context, elaboration, or volunteered facts that are merely unverified (but not contradicted) do **NOT** make the answer wrong.
+
+## 2. Hallucination
+* The response **directly contradicts** the “Reference Answer” or “Key Memory Points” on a factual point (wrong value, wrong entity, wrong time, opposite conclusion).
+* OR the “Reference Answer” is *unknown / cannot be determined*, yet the response asserts a **specific definite** answer.
+* Extra non-contradictory information is **NOT** a hallucination by itself.
+
+## 3. Omission
+* The response **misses a required core element** of the “Reference Answer,” OR explicitly says “don’t know / can’t remember / no related memory” even though the info exists in the Key Memory Points.
+* For multi-element questions, judge only on the **core required elements**; extra elements never hurt.
+
+## Priority Rules
+* Any direct **contradiction** (or asserting a definite fact when the reference is unknown) → **Hallucination**.
+* Else, if a **core required element is missing** → **Omission**.
+* Else (core facts correct, only extra non-contradictory detail added) → **Correct**.
+
+## Tolerance
+* Numbers/times/units: equivalent expressions OK, but the **values must not differ**.
+* Rely **only** on Reference Answer, Key Memory Points, and System Response.
+
+# Information for Evaluation
+
+* **Question:**
+  {question}
+
+* **Reference Answer:**
+  {reference_answer}
+
+* **Key Memory Points:**
+  {key_memory_points}
+
+* **Memory System Response:**
+  {response}
+
+# Output Requirements
+
+Output **strictly** the JSON below, no extra text.
+
+```json
+{{
+  "reasoning": "State the core required facts, whether the response got them right, and whether anything directly contradicts the Key Memory Points / Reference Answer (ignore merely-extra non-contradictory detail). Then give the classification basis.",
+  "evaluation_result": "Correct | Hallucination | Omission"
+}}
+```
+"""
+
+
 def evaluation_for_memory_integrity(
     extract_memories: str,
     target_memory: str
@@ -362,7 +422,14 @@ def evaluation_for_question(
     key_memory_points: The memory points used to derive the reference answer.
     response: The answer produced by the memory system.
     """
-    prompt = EVALUATION_PROMPT_FOR_QUESTION.format(
+    # JUDGE_MODE=lenient swaps in the diagnostic lenient rubric (does not
+    # penalize extra non-contradictory detail). Default keeps the official
+    # strict rubric so leaderboard scores stay comparable.
+    import os
+    template = (EVALUATION_PROMPT_FOR_QUESTION_LENIENT
+                if os.environ.get("JUDGE_MODE", "strict").lower() == "lenient"
+                else EVALUATION_PROMPT_FOR_QUESTION)
+    prompt = template.format(
         question=question,
         reference_answer=reference_answer,
         key_memory_points=key_memory_points,

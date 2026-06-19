@@ -142,3 +142,5 @@ data/eli5.parquet
 
 # eval results
 eval/results/*
+eval/data/*
+.venv-halumem-download/

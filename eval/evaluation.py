@@ -25,9 +25,15 @@ def compute_f1(precision: float, recall: float) -> float:
     Returns:
         float: F1-score
     """
+    if precision is None or recall is None:
+        return None
     if precision + recall == 0:
         return 0.0
     return 2 * (precision * recall) / (precision + recall)
+
+
+def _safe_ratio(numerator, denominator):
+    return (numerator / denominator) if denominator else None
 
 
 def process_user(idx: int, user_data: dict, max_workers: int = 10):
@@ -179,9 +185,12 @@ def process_user(idx: int, user_data: dict, max_workers: int = 10):
         for qa in question_answering_inputs:
             future = executor.submit(
                 evaluation_for_question,
-                qa["question"], 
-                qa["answer"], 
-                "\n".join([i["memory_content"] for i in qa["evidence"]]), 
+                qa["question"],
+                qa["answer"],
+                # evidence is a list of {memory_content: ...} dicts in
+                # HaluMem-Medium, but a list of plain strings in the
+                # Arika-native set — handle both.
+                "\n".join([i["memory_content"] if isinstance(i, dict) else str(i) for i in qa["evidence"]]),
                 qa["system_response"]
             )
             futures[future] = qa
@@ -236,16 +245,16 @@ def aggregate_eval_results(eval_results):
                 interference_memory_scores += 1
             interference_memory_valid_num += 1
 
-    eval_results["overall_score"]["memory_integrity"]["recall(all)"] = memory_integrity_scores / memory_integrity_num
-    eval_results["overall_score"]["memory_integrity"]["recall(valid)"] = memory_integrity_scores / memory_integrity_valid_num
-    eval_results["overall_score"]["memory_integrity"]["weighted_recall(all)"] = memory_integrity_weighted_scores / memory_integrity_weighted_num
-    eval_results["overall_score"]["memory_integrity"]["weighted_recall(valid)"] = memory_integrity_weighted_scores / memory_integrity_weighted_valid_num
+    eval_results["overall_score"]["memory_integrity"]["recall(all)"] = _safe_ratio(memory_integrity_scores, memory_integrity_num)
+    eval_results["overall_score"]["memory_integrity"]["recall(valid)"] = _safe_ratio(memory_integrity_scores, memory_integrity_valid_num)
+    eval_results["overall_score"]["memory_integrity"]["weighted_recall(all)"] = _safe_ratio(memory_integrity_weighted_scores, memory_integrity_weighted_num)
+    eval_results["overall_score"]["memory_integrity"]["weighted_recall(valid)"] = _safe_ratio(memory_integrity_weighted_scores, memory_integrity_weighted_valid_num)
     eval_results["overall_score"]["memory_integrity"]["memory_valid_importance_sum"] = memory_integrity_weighted_valid_num
     eval_results["overall_score"]["memory_integrity"]["memory_importance_sum"] = memory_integrity_weighted_num
     eval_results["overall_score"]["memory_integrity"]["memory_valid_num"] = memory_integrity_valid_num
     eval_results["overall_score"]["memory_integrity"]["memory_num"] = memory_integrity_num
-    eval_results["overall_score"]["memory_accuracy"]["interference_accuracy(all)"] = interference_memory_scores / interference_memory_num
-    eval_results["overall_score"]["memory_accuracy"]["interference_accuracy(valid)"] = interference_memory_scores / interference_memory_valid_num
+    eval_results["overall_score"]["memory_accuracy"]["interference_accuracy(all)"] = _safe_ratio(interference_memory_scores, interference_memory_num)
+    eval_results["overall_score"]["memory_accuracy"]["interference_accuracy(valid)"] = _safe_ratio(interference_memory_scores, interference_memory_valid_num)
     eval_results["overall_score"]["memory_accuracy"]["interference_memory_valid_num"] = interference_memory_valid_num
     eval_results["overall_score"]["memory_accuracy"]["interference_memory_num"] = interference_memory_num
 
@@ -276,12 +285,12 @@ def aggregate_eval_results(eval_results):
         memory_accuracy_weighted_scores += 0.5 * item["memory_accuracy_score"]
         memory_accuracy_valid_num += 1
 
-    eval_results["overall_score"]["memory_accuracy"]["target_accuracy(all)"] = target_memory_accuracy_scores / target_memory_accuracy_num
-    eval_results["overall_score"]["memory_accuracy"]["target_accuracy(valid)"] = target_memory_accuracy_scores / target_memory_accuracy_valid_num
+    eval_results["overall_score"]["memory_accuracy"]["target_accuracy(all)"] = _safe_ratio(target_memory_accuracy_scores, target_memory_accuracy_num)
+    eval_results["overall_score"]["memory_accuracy"]["target_accuracy(valid)"] = _safe_ratio(target_memory_accuracy_scores, target_memory_accuracy_valid_num)
     eval_results["overall_score"]["memory_accuracy"]["target_memory_valid_num"] = target_memory_accuracy_valid_num
     eval_results["overall_score"]["memory_accuracy"]["target_memory_num"] = target_memory_accuracy_num
-    eval_results["overall_score"]["memory_accuracy"]["weighted_accuracy(all)"] = memory_accuracy_weighted_scores / memory_accuracy_num
-    eval_results["overall_score"]["memory_accuracy"]["weighted_accuracy(valid)"] = memory_accuracy_weighted_scores / memory_accuracy_valid_num
+    eval_results["overall_score"]["memory_accuracy"]["weighted_accuracy(all)"] = _safe_ratio(memory_accuracy_weighted_scores, memory_accuracy_num)
+    eval_results["overall_score"]["memory_accuracy"]["weighted_accuracy(valid)"] = _safe_ratio(memory_accuracy_weighted_scores, memory_accuracy_valid_num)
     eval_results["overall_score"]["memory_accuracy"]["memory_valid_num"] = memory_accuracy_valid_num
     eval_results["overall_score"]["memory_accuracy"]["memory_num"] = memory_accuracy_num
 
@@ -318,14 +327,14 @@ def aggregate_eval_results(eval_results):
         
         update_memory_valid_num += 1
 
-    eval_results["overall_score"]["memory_update"]["correct_update_memory_ratio(all)"] = correct_update_memory_num / update_memory_num
-    eval_results["overall_score"]["memory_update"]["correct_update_memory_ratio(valid)"] = correct_update_memory_num / update_memory_valid_num
-    eval_results["overall_score"]["memory_update"]["hallucination_update_memory_ratio(all)"] = hallucination_update_memory_num / update_memory_num
-    eval_results["overall_score"]["memory_update"]["hallucination_update_memory_ratio(valid)"] = hallucination_update_memory_num / update_memory_valid_num
-    eval_results["overall_score"]["memory_update"]["omission_update_memory_ratio(all)"] = omission_update_memory_num / update_memory_num
-    eval_results["overall_score"]["memory_update"]["omission_update_memory_ratio(valid)"] = omission_update_memory_num / update_memory_valid_num
-    eval_results["overall_score"]["memory_update"]["other_update_memory_ratio(all)"] = other_update_memory_num / update_memory_num
-    eval_results["overall_score"]["memory_update"]["other_update_memory_ratio(valid)"] = other_update_memory_num / update_memory_valid_num
+    eval_results["overall_score"]["memory_update"]["correct_update_memory_ratio(all)"] = _safe_ratio(correct_update_memory_num, update_memory_num)
+    eval_results["overall_score"]["memory_update"]["correct_update_memory_ratio(valid)"] = _safe_ratio(correct_update_memory_num, update_memory_valid_num)
+    eval_results["overall_score"]["memory_update"]["hallucination_update_memory_ratio(all)"] = _safe_ratio(hallucination_update_memory_num, update_memory_num)
+    eval_results["overall_score"]["memory_update"]["hallucination_update_memory_ratio(valid)"] = _safe_ratio(hallucination_update_memory_num, update_memory_valid_num)
+    eval_results["overall_score"]["memory_update"]["omission_update_memory_ratio(all)"] = _safe_ratio(omission_update_memory_num, update_memory_num)
+    eval_results["overall_score"]["memory_update"]["omission_update_memory_ratio(valid)"] = _safe_ratio(omission_update_memory_num, update_memory_valid_num)
+    eval_results["overall_score"]["memory_update"]["other_update_memory_ratio(all)"] = _safe_ratio(other_update_memory_num, update_memory_num)
+    eval_results["overall_score"]["memory_update"]["other_update_memory_ratio(valid)"] = _safe_ratio(other_update_memory_num, update_memory_valid_num)
     eval_results["overall_score"]["memory_update"]["update_memory_valid_num"] = update_memory_valid_num
     eval_results["overall_score"]["memory_update"]["update_memory_num"] = update_memory_num
 
@@ -352,34 +361,39 @@ def aggregate_eval_results(eval_results):
 
         qa_valid_num += 1
 
-    eval_results["overall_score"]["question_answering"]["correct_qa_ratio(all)"] = correct_qa_num / qa_num
-    eval_results["overall_score"]["question_answering"]["correct_qa_ratio(valid)"] = correct_qa_num / qa_valid_num
-    eval_results["overall_score"]["question_answering"]["hallucination_qa_ratio(all)"] = hallucination_qa_num / qa_num
-    eval_results["overall_score"]["question_answering"]["hallucination_qa_ratio(valid)"] = hallucination_qa_num / qa_valid_num
-    eval_results["overall_score"]["question_answering"]["omission_qa_ratio(all)"] = omission_qa_num / qa_num
-    eval_results["overall_score"]["question_answering"]["omission_qa_ratio(valid)"] = omission_qa_num / qa_valid_num
+    eval_results["overall_score"]["question_answering"]["correct_qa_ratio(all)"] = _safe_ratio(correct_qa_num, qa_num)
+    eval_results["overall_score"]["question_answering"]["correct_qa_ratio(valid)"] = _safe_ratio(correct_qa_num, qa_valid_num)
+    eval_results["overall_score"]["question_answering"]["hallucination_qa_ratio(all)"] = _safe_ratio(hallucination_qa_num, qa_num)
+    eval_results["overall_score"]["question_answering"]["hallucination_qa_ratio(valid)"] = _safe_ratio(hallucination_qa_num, qa_valid_num)
+    eval_results["overall_score"]["question_answering"]["omission_qa_ratio(all)"] = _safe_ratio(omission_qa_num, qa_num)
+    eval_results["overall_score"]["question_answering"]["omission_qa_ratio(valid)"] = _safe_ratio(omission_qa_num, qa_valid_num)
     eval_results["overall_score"]["question_answering"]["qa_valid_num"] = qa_valid_num
     eval_results["overall_score"]["question_answering"]["qa_num"] = qa_num
 
-    # Memory Type Accuracy
+    # Memory Type Accuracy. Memory-type names vary by dataset (HaluMem-Medium
+    # vs the Arika-native "Event Memory"/"Topic Memory"), so seed any unseen
+    # type on demand rather than assuming a fixed set.
+    mta = eval_results["overall_score"]["memory_type_accuracy"]
+    def _mta(t):
+        return mta.setdefault(t, {"memory_integrity_acc": 0, "memory_update_acc": 0, "total_num": 0})
     for item in eval_results['memory_integrity_records']:
         if 'memory_integrity_score' not in item or 'importance' not in item:
             continue
         score = 1 if item['memory_integrity_score'] == 2 else 0
-        eval_results["overall_score"]["memory_type_accuracy"][item['memory_type']]['memory_integrity_acc'] += score
-        eval_results["overall_score"]["memory_type_accuracy"][item['memory_type']]['total_num'] += 1
+        _mta(item['memory_type'])['memory_integrity_acc'] += score
+        _mta(item['memory_type'])['total_num'] += 1
 
     for item in eval_results["memory_update_records"]:
         if 'memory_update_type' not in item or 'importance' not in item:
             continue
         score = 1 if item['memory_update_type'] == "Correct" else 0
-        eval_results["overall_score"]["memory_type_accuracy"][item['memory_type']]['memory_update_acc'] += score
-        eval_results["overall_score"]["memory_type_accuracy"][item['memory_type']]['total_num'] += 1
+        _mta(item['memory_type'])['memory_update_acc'] += score
+        _mta(item['memory_type'])['total_num'] += 1
 
 
     for key in eval_results["overall_score"]["memory_type_accuracy"]:
-        eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'] = eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'] / eval_results["overall_score"]["memory_type_accuracy"][key]['total_num']
-        eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc'] = eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc'] / eval_results["overall_score"]["memory_type_accuracy"][key]['total_num']
+        eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'] = _safe_ratio(eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'], eval_results["overall_score"]["memory_type_accuracy"][key]['total_num']) or 0
+        eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc'] = _safe_ratio(eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc'], eval_results["overall_score"]["memory_type_accuracy"][key]['total_num']) or 0
         eval_results["overall_score"]["memory_type_accuracy"][key]['memory_acc'] = eval_results["overall_score"]["memory_type_accuracy"][key]['memory_integrity_acc'] + eval_results["overall_score"]["memory_type_accuracy"][key]['memory_update_acc']
 
     return eval_results
@@ -397,7 +411,7 @@ def main(
     frame: str,
     version: str = "default",
     user_num: int = 20,
-    max_workers: int = 10
+    max_workers: int = int(os.environ.get("MAX_WORKERS", "10"))
 ):
     dir_path = f"results/{frame}-{version}/"
     data_path = f"{dir_path}/{frame}_eval_results.jsonl"
@@ -510,7 +524,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--frame",
         type=str,
-        choices=["memzero", "memzero-graph", "zep", "memos", "memobase", "supermemory"],
+        choices=[
+            "memzero", "memzero-graph", "zep", "memos", "memobase", "supermemory",
+            "arika", "arika-e2e", "arika-points",
+        ],
     )
     parser.add_argument(
         "--version",

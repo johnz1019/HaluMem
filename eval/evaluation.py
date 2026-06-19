@@ -185,9 +185,12 @@ def process_user(idx: int, user_data: dict, max_workers: int = 10):
         for qa in question_answering_inputs:
             future = executor.submit(
                 evaluation_for_question,
-                qa["question"], 
-                qa["answer"], 
-                "\n".join([i["memory_content"] for i in qa["evidence"]]), 
+                qa["question"],
+                qa["answer"],
+                # evidence is a list of {memory_content: ...} dicts in
+                # HaluMem-Medium, but a list of plain strings in the
+                # Arika-native set — handle both.
+                "\n".join([i["memory_content"] if isinstance(i, dict) else str(i) for i in qa["evidence"]]),
                 qa["system_response"]
             )
             futures[future] = qa
@@ -367,20 +370,25 @@ def aggregate_eval_results(eval_results):
     eval_results["overall_score"]["question_answering"]["qa_valid_num"] = qa_valid_num
     eval_results["overall_score"]["question_answering"]["qa_num"] = qa_num
 
-    # Memory Type Accuracy
+    # Memory Type Accuracy. Memory-type names vary by dataset (HaluMem-Medium
+    # vs the Arika-native "Event Memory"/"Topic Memory"), so seed any unseen
+    # type on demand rather than assuming a fixed set.
+    mta = eval_results["overall_score"]["memory_type_accuracy"]
+    def _mta(t):
+        return mta.setdefault(t, {"memory_integrity_acc": 0, "memory_update_acc": 0, "total_num": 0})
     for item in eval_results['memory_integrity_records']:
         if 'memory_integrity_score' not in item or 'importance' not in item:
             continue
         score = 1 if item['memory_integrity_score'] == 2 else 0
-        eval_results["overall_score"]["memory_type_accuracy"][item['memory_type']]['memory_integrity_acc'] += score
-        eval_results["overall_score"]["memory_type_accuracy"][item['memory_type']]['total_num'] += 1
+        _mta(item['memory_type'])['memory_integrity_acc'] += score
+        _mta(item['memory_type'])['total_num'] += 1
 
     for item in eval_results["memory_update_records"]:
         if 'memory_update_type' not in item or 'importance' not in item:
             continue
         score = 1 if item['memory_update_type'] == "Correct" else 0
-        eval_results["overall_score"]["memory_type_accuracy"][item['memory_type']]['memory_update_acc'] += score
-        eval_results["overall_score"]["memory_type_accuracy"][item['memory_type']]['total_num'] += 1
+        _mta(item['memory_type'])['memory_update_acc'] += score
+        _mta(item['memory_type'])['total_num'] += 1
 
 
     for key in eval_results["overall_score"]["memory_type_accuracy"]:
@@ -403,7 +411,7 @@ def main(
     frame: str,
     version: str = "default",
     user_num: int = 20,
-    max_workers: int = 10
+    max_workers: int = int(os.environ.get("MAX_WORKERS", "10"))
 ):
     dir_path = f"results/{frame}-{version}/"
     data_path = f"{dir_path}/{frame}_eval_results.jsonl"
